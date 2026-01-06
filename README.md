@@ -1,86 +1,203 @@
 # Peppol SMP - .NET 8 Implementation
 
-A .NET 8 implementation of the Peppol Service Metadata Publisher (SMP) API, inspired by [phoss-smp](https://github.com/phax/phoss-smp).
+A .NET 8 implementation of the Peppol Service Metadata Publisher (SMP) components, ported from:
+- [phoss-smp](https://github.com/phax/phoss-smp) - SMP Server
+- [peppol-commons](https://github.com/phax/peppol-commons) - SMP Client / Lookup
 
-## Overview
+## Projects
 
-This project provides a complete SMP server implementation supporting:
-- **Service Group Management** - Register and manage participants
-- **Service Metadata** - Define document types, processes, and endpoints
-- **Business Cards** - Manage business entity information for the Peppol Directory
-- **REST API** - Full REST API compatible with Peppol SMP specifications
+| Project | Description |
+|---------|-------------|
+| **PeppolSMP.Lookup** | SMP Client library for looking up participants (port of peppol-smp-client) |
+| **PeppolSMP.LookupClient** | Console application to check if an organization is registered on Peppol |
+| **PeppolSMP.Core** | Domain models for SMP Server |
+| **PeppolSMP.Api** | SMP Server Web API (port of phoss-smp) |
+| **PeppolSMP.Client** | Console client for the SMP Server API |
+
+---
+
+## Quick Start: Check if an Organization is Registered
+
+### Run the Lookup Client
+
+```bash
+cd src/PeppolSMP.LookupClient
+dotnet run -- 0208:BE0123456789
+```
+
+### Command Line Options
+
+```bash
+# Check Belgian company by VAT (Production)
+dotnet run -- 0208:BE0123456789
+
+# Check on Test environment
+dotnet run -- --test 0208:BE0123456789
+
+# Full identifier format
+dotnet run -- iso6523-actorid-upis::0208:BE0123456789
+
+# Interactive mode
+dotnet run
+```
+
+### Common Scheme Codes
+
+| Country | Scheme | Format | Example |
+|---------|--------|--------|---------|
+| Belgium | 0208 | VAT | `0208:BE0123456789` |
+| Netherlands | 0106 | KvK | `0106:12345678` |
+| Germany | 0204 | VAT | `0204:DE123456789` |
+| France | 0009 | SIRET | `0009:12345678901234` |
+| International | 0088 | GLN | `0088:1234567890123` |
+| Netherlands | 9925 | BTW | `9925:NL123456789B01` |
+
+---
+
+## Using the Lookup Library in Your Code
+
+```csharp
+using PeppolSMP.Lookup;
+using PeppolSMP.Lookup.Identifiers;
+
+// Create lookup service for Production
+var lookup = PeppolLookupService.CreateForProduction();
+
+// Or for Test environment
+// var lookup = PeppolLookupService.CreateForTest();
+
+// Check if participant is registered
+var result = await lookup.LookupParticipantAsync("iso6523-actorid-upis::0208:BE0123456789");
+
+if (result.IsRegistered)
+{
+    Console.WriteLine($"Participant is registered!");
+    Console.WriteLine($"SMP: {result.SmpUri}");
+    Console.WriteLine($"Document types: {result.DocumentTypeCount}");
+}
+else
+{
+    Console.WriteLine($"Not registered: {result.ErrorMessage}");
+}
+```
+
+### Using the SMP Client Directly
+
+```csharp
+using PeppolSMP.Lookup.Client;
+using PeppolSMP.Lookup.Identifiers;
+
+var participantId = new SimpleParticipantIdentifier("iso6523-actorid-upis", "0208:BE0123456789");
+
+// Create client for Production
+using var client = await SMPClientReadOnly.CreateForProductionAsync(participantId);
+
+// Get service group
+var serviceGroup = await client.GetServiceGroupOrNullAsync(participantId);
+
+// Get specific endpoint
+var docType = new SimpleDocumentTypeIdentifier("busdox-docid-qns", "urn:oasis:...");
+var processId = new SimpleProcessIdentifier("cenbii-procid-ubl", "urn:fdc:peppol.eu:...");
+var endpoint = await client.GetEndpointAsync(participantId, docType, processId, "peppol-transport-as4-v2_0");
+```
+
+---
+
+## How Peppol Lookup Works
+
+1. **Hash** the participant identifier using SHA-256 (or MD5 for legacy)
+2. **Query SML DNS** (Service Metadata Locator) to find the SMP
+3. **Query SMP** (Service Metadata Publisher) for participant details
+
+```
+Participant ID: iso6523-actorid-upis::0208:BE0123456789
+        |
+   SHA-256 Hash + Base32 encoding
+        |
+   DNS: {hash}.iso6523-actorid-upis.edelivery.tech.ec.europa.eu
+        |
+   NAPTR/A record -> SMP URL
+        |
+   HTTP GET to SMP -> ServiceGroup XML
+```
+
+### SML Environments
+
+| Environment | Zone |
+|-------------|------|
+| **Production** | `edelivery.tech.ec.europa.eu` |
+| **Test** | `acc.edelivery.tech.ec.europa.eu` |
+
+---
 
 ## Project Structure
 
 ```
 PeppolSMP/
 ├── src/
-│   ├── PeppolSMP.Core/           # Domain models and business logic
+│   ├── PeppolSMP.Lookup/           # SMP Client Library
+│   │   ├── Identifiers/            # Participant, DocumentType, Process IDs
+│   │   ├── Url/                    # URL providers (NAPTR, MD5 legacy)
+│   │   ├── Client/                 # SMPClientReadOnly
+│   │   ├── Models/                 # ServiceGroup, ServiceMetadata responses
+│   │   └── PeppolLookupService.cs  # High-level lookup service
+│   │
+│   ├── PeppolSMP.LookupClient/     # Console lookup application
+│   │
+│   ├── PeppolSMP.Core/             # SMP Server domain models
 │   │   ├── Domain/
-│   │   │   ├── Identifiers/      # ParticipantIdentifier, DocumentTypeIdentifier, ProcessIdentifier
-│   │   │   ├── ServiceGroup/     # Service group entities
-│   │   │   ├── ServiceInfo/      # Service metadata, processes, endpoints
-│   │   │   └── BusinessCard/     # Business card entities
-│   │   └── Storage/              # Data access interfaces and implementations
-│   │       └── InMemory/         # In-memory storage implementation
-│   ├── PeppolSMP.Api/            # ASP.NET Core Web API
-│   │   ├── Controllers/          # REST API controllers
-│   │   ├── DTOs/                 # Data transfer objects
-│   │   └── Authentication/       # Basic Auth and Bearer Token support
-│   └── PeppolSMP.Client/         # Console client application
-└── PeppolSMP.sln                 # Solution file
+│   │   │   ├── Identifiers/
+│   │   │   ├── ServiceGroup/
+│   │   │   ├── ServiceInfo/
+│   │   │   └── BusinessCard/
+│   │   └── Storage/
+│   │
+│   ├── PeppolSMP.Api/              # SMP Server Web API
+│   │   ├── Controllers/
+│   │   ├── DTOs/
+│   │   └── Authentication/
+│   │
+│   └── PeppolSMP.Client/           # Console client for SMP Server
+│
+└── PeppolSMP.sln
 ```
 
-## Getting Started
+---
 
-### Prerequisites
+## Running the SMP Server (Optional)
 
-- .NET 8.0 SDK
-
-### Running the API
+If you want to run your own SMP server:
 
 ```bash
+# Start the API
 cd src/PeppolSMP.Api
 dotnet run
+
+# API available at http://localhost:5000
+# Swagger UI at http://localhost:5000/swagger
+# Default credentials: admin / admin
 ```
 
-The API will start at `http://localhost:5000`. Access Swagger UI at `http://localhost:5000/swagger`.
+---
 
-**Default credentials:** `admin` / `admin`
-
-### Running the Console Client
-
-```bash
-cd src/PeppolSMP.Client
-dotnet run
-```
-
-Or specify a custom API URL:
-
-```bash
-dotnet run -- http://localhost:5000
-```
-
-## API Endpoints
+## SMP Server API Endpoints
 
 ### Service Group API
 
 | Method | Endpoint | Description | Auth |
 |--------|----------|-------------|------|
 | GET | `/{serviceGroupId}` | Get service group | No |
-| GET | `/complete/{serviceGroupId}` | Get complete service group with all metadata | No |
+| GET | `/complete/{serviceGroupId}` | Get complete service group | No |
 | PUT | `/{serviceGroupId}` | Create/update service group | Yes |
 | DELETE | `/{serviceGroupId}` | Delete service group | Yes |
-| GET | `/list` | List all service groups | No |
 
 ### Service Metadata API
 
 | Method | Endpoint | Description | Auth |
 |--------|----------|-------------|------|
 | GET | `/{serviceGroupId}/services/{documentTypeId}` | Get service metadata | No |
-| PUT | `/{serviceGroupId}/services/{documentTypeId}` | Create/update service metadata | Yes |
-| DELETE | `/{serviceGroupId}/services/{documentTypeId}` | Delete service metadata | Yes |
-| DELETE | `/{serviceGroupId}/services` | Delete all service metadata | Yes |
+| PUT | `/{serviceGroupId}/services/{documentTypeId}` | Create/update metadata | Yes |
+| DELETE | `/{serviceGroupId}/services/{documentTypeId}` | Delete metadata | Yes |
 
 ### Business Card API
 
@@ -89,78 +206,29 @@ dotnet run -- http://localhost:5000
 | GET | `/businesscard/{serviceGroupId}` | Get business card | No |
 | PUT | `/businesscard/{serviceGroupId}` | Create/update business card | Yes |
 | DELETE | `/businesscard/{serviceGroupId}` | Delete business card | Yes |
-| GET | `/businesscard` | List all business cards | No |
 
-### Status API
+---
 
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| GET | `/status` | Get server status and statistics |
-| GET | `/status/health` | Health check |
+## Dependencies
 
-## Authentication
+| Package | Purpose |
+|---------|---------|
+| DnsClient | DNS lookups (NAPTR, A, CNAME) |
+| SimpleBase | Base32 encoding for SHA-256 hashes |
 
-The API supports two authentication methods:
+---
 
-### Basic Authentication
-```
-Authorization: Basic base64(username:password)
-```
+## References
 
-### Bearer Token
-```
-Authorization: Bearer base64(username:password)
-```
-
-## Identifier Format
-
-Identifiers follow the Peppol format: `scheme::value`
-
-Examples:
-- **Participant ID:** `iso6523-actorid-upis::0088:1234567890123`
-- **Document Type ID:** `busdox-docid-qns::urn:oasis:names:specification:ubl:schema:xsd:Invoice-2::Invoice##...`
-- **Process ID:** `cenbii-procid-ubl::urn:fdc:peppol.eu:2017:poacc:billing:01:1.0`
-
-## Example Usage
-
-### Create a Service Group
-
-```bash
-curl -X PUT "http://localhost:5000/iso6523-actorid-upis%3A%3A0088%3A1234567890123" \
-  -H "Authorization: Basic YWRtaW46YWRtaW4=" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "participantIdentifierScheme": "iso6523-actorid-upis",
-    "participantIdentifierValue": "0088:1234567890123"
-  }'
-```
-
-### Get Service Group
-
-```bash
-curl "http://localhost:5000/iso6523-actorid-upis%3A%3A0088%3A1234567890123"
-```
-
-## Features
-
-- **In-Memory Storage** - Fast, thread-safe storage (data persists only during runtime)
-- **Swagger/OpenAPI** - Interactive API documentation
-- **CORS Support** - Cross-origin requests enabled
-- **Logging** - Built-in logging support
-
-## Roadmap
-
-- [ ] Persistent storage (SQL Server, PostgreSQL, SQLite)
-- [ ] SML (Service Metadata Locator) integration
-- [ ] XML format support (alongside JSON)
-- [ ] BDXR SMP 2.0 support
-- [ ] Participant migration API
-- [ ] Export/Import functionality
+- [phoss-smp](https://github.com/phax/phoss-smp) - Original Java SMP Server
+- [peppol-commons](https://github.com/phax/peppol-commons) - Original Java SMP Client
+- [Peppol Directory](https://directory.peppol.eu) - Optional business card directory
+- [Peppol Policy for Identifiers](https://docs.peppol.eu) - Specification documents
 
 ## License
 
-This project is open source. See the original [phoss-smp](https://github.com/phax/phoss-smp) project for reference.
+This project is open source. See the original repositories for license details.
 
 ## Acknowledgments
 
-Inspired by [phoss-smp](https://github.com/phax/phoss-smp) by Philip Helger - the most widely used SMP implementation in the Peppol network.
+Ported from the work of Philip Helger ([phax](https://github.com/phax)) - maintainer of the most widely used SMP implementation in the Peppol network.

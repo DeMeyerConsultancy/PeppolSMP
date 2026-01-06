@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>PeppolSMP.Lookup</RootNamespace>
+    <Description>Peppol SMP Client - .NET port of peppol-commons/peppol-smp-client</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="DnsClient" Version="1.7.0" />
+    <PackageReference Include="SimpleBase" Version="4.0.0" />
+  </ItemGroup>
+
+</Project>
